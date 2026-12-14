@@ -1,7 +1,6 @@
 # Aegis 🛡️
 
-> A zero-trust, non-attributable whistleblower submission platform.  
-> The origin server never sees submitter identity. Ever.
+> A research prototype for submitting reports through a Cloudflare Worker to a FastAPI server. Use synthetic reports for local testing. The server receives plaintext before encryption, and submission content can identify its author.
 
 ---
 
@@ -17,7 +16,7 @@ Submitter (ideally via Tor Browser)
 │  │ WAF + DDoS (Project Galileo) │   │
 │  └──────────────────────────────┘   │
 │  ┌──────────────────────────────┐   │
-│  │ Worker — strips all PII      │   │
+│  │ Worker — filters request     │   │
 │  │ headers, hashed rate limit   │   │
 │  └──────────────────────────────┘   │
 └─────────────────────────────────────┘
@@ -32,7 +31,7 @@ Submitter (ideally via Tor Browser)
         ▼
 ┌─────────────────────────────────────┐
 │  Database (SQLite dev / Postgres)   │
-│  Encrypted blobs only — no PII      │
+│  Ciphertext and metadata            │
 └─────────────────────────────────────┘
 
 Admin Panel → Cloudflare Access (ZTNA + FIDO2 MFA + mTLS)
@@ -98,12 +97,12 @@ Full walkthrough → [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
 
 | Property | Implementation |
 |---|---|
-| No IP logging | Worker strips `CF-Connecting-IP` before reaching origin |
-| End-to-end encryption | RSA-4096 + AES-GCM; server cannot decrypt |
-| No open inbound ports | Cloudflare Tunnel (outbound-only connection) |
-| Rate limiting without tracking | SHA-256 hashed IP + daily rotating salt |
-| Admin zero-trust | Cloudflare Access + FIDO2 hardware MFA |
-| File anonymization | Filename stripped, only extension preserved |
+| Request headers | The Worker forwards selected headers. It reads an IP address for rate limiting. Hosting providers may retain their own logs. |
+| Encryption at rest | The API encrypts messages and attachments before storage. Plaintext is available to the API during processing. |
+| Stored metadata | Records include an ID, timestamp and optional file extension. Embedded document metadata can remain in attachments. |
+| Access controls | A tunnel and Cloudflare Access require separate configuration. The API does not enforce administrator authentication itself. |
+
+For a local check, run `python -m pytest tests/ -q` from `backend/` after installing its requirements. The tests use temporary keys and a separate SQLite database. They cover encryption round trips and API behaviour. They do not verify anonymity.
 
 ---
 
