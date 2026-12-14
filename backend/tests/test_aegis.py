@@ -7,7 +7,7 @@ Run with: pytest tests/ -v
 import pytest
 import base64
 import json
-from httpx import AsyncClient, ASGITransport
+from fastapi.testclient import TestClient
 from cryptography.hazmat.primitives.asymmetric import rsa, padding
 from cryptography.hazmat.primitives import serialization, hashes
 
@@ -90,42 +90,40 @@ def test_encrypt_file_hybrid_roundtrip(keypair):
 
 # ── API integration tests ─────────────────────────────────────────────────────
 
-@pytest.mark.asyncio
-async def test_health_endpoint(public_key_pem, monkeypatch):
-    monkeypatch.setenv("PUBLIC_KEY_PATH", public_key_pem)
-    monkeypatch.setenv("DATABASE_URL", "sqlite:///./test_aegis.db")
-
+@pytest.fixture
+def client(public_key_pem, monkeypatch, tmp_path):
+    # The database module reads its URL at import time.
     import importlib
-    import main as app_module
-    importlib.reload(app_module)
+    import sys
 
-    async with AsyncClient(
-        transport=ASGITransport(app=app_module.app), base_url="http://test"
-    ) as client:
-        response = await client.get("/health")
+    monkeypatch.setenv("PUBLIC_KEY_PATH", public_key_pem)
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'test.db'}")
+    for name in ("database", "main"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    try:
+        app_module = importlib.import_module("main")
+        # Enter the ASGI lifespan so the real key and database are initialized.
+        with TestClient(app_module.app) as test_client:
+            yield test_client
+    finally:
+        sys.modules.pop("main", None)
+        db = sys.modules.pop("database", None)
+        if db is not None:
+            db.engine.dispose()
+
+
+def test_health_endpoint(client):
+    response = client.get("/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
 
 
-@pytest.mark.asyncio
-async def test_submit_text_only(public_key_pem, monkeypatch):
-    monkeypatch.setenv("PUBLIC_KEY_PATH", public_key_pem)
-    monkeypatch.setenv("DATABASE_URL", "sqlite:///./test_aegis.db")
-
-    import importlib
-    import main as app_module
-    importlib.reload(app_module)
-
-    async with AsyncClient(
-        transport=ASGITransport(app=app_module.app), base_url="http://test"
-    ) as client:
-        response = await client.post(
-            "/submit",
-            data={"message": "Test submission from automated test suite."},
-        )
-
+def test_submit_text_only(client):
+    response = client.post(
+        "/submit",
+        data={"message": "Test submission from automated test suite."},
+    )
     assert response.status_code == 201
     data = response.json()
     assert data["status"] == "received"
-    assert "id" in data
-    assert len(data["id"]) == 36  # UUID format
+    assert len(data["id"]) == 36
